@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Package, AlertTriangle, Search, RefreshCw,
   Layers, AlertCircle, ChevronLeft, ChevronRight,
-  Flame, ShieldAlert,
+  Flame, ShieldAlert, ArrowUpDown, ChevronUp, ChevronDown,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -17,14 +17,36 @@ import { formatCurrency, formatNumber, truncate } from '@/utils/formatters';
 import { productsService, FALLBACK_PRODUCTS_DATA, getErrorMessage } from '@/services';
 
 const LINE_COLORS = {
-  'Classic Cars':   '#3B82F6',
-  'Vintage Cars':   '#8B5CF6',
-  'Motorcycles':    '#10B981',
-  'Trucks & Buses': '#F59E0B',
-  'Planes':         '#06B6D4',
-  'Ships':          '#F43F5E',
-  'Trains':         '#EC4899',
+  'Classic Cars':     '#3B82F6',
+  'Vintage Cars':     '#8B5CF6',
+  'Motorcycles':      '#10B981',
+  'Trucks & Buses':   '#F59E0B',
+  'Trucks and Buses': '#F59E0B',
+  'Planes':           '#06B6D4',
+  'Ships':            '#F43F5E',
+  'Trains':           '#EC4899',
 };
+
+function VendorSortHeader({ columnKey, children, sort, onSort }) {
+  const isActive = sort.key === columnKey;
+  const Icon = isActive ? (sort.direction === 'asc' ? ChevronUp : ChevronDown) : ArrowUpDown;
+
+  return (
+    <th className="text-right">
+      <button
+        type="button"
+        onClick={() => onSort(columnKey)}
+        className={`inline-flex items-center gap-1 ml-auto transition-colors cursor-pointer ${
+          isActive ? 'text-blue-300' : 'hover:text-slate-200'
+        }`}
+        aria-label={`Urutkan berdasarkan ${children}`}
+      >
+        {children}
+        <Icon size={13} aria-hidden="true" />
+      </button>
+    </th>
+  );
+}
 
 export default function ProductCatalog() {
   const [loading, setLoading] = useState(true);
@@ -38,6 +60,8 @@ export default function ProductCatalog() {
   const [topSelling, setTopSelling] = useState([]);
   const [categories, setCategories] = useState([]);
   const [unsold, setUnsold] = useState([]);
+  const [vendors, setVendors] = useState([]);
+  const [vendorSort, setVendorSort] = useState({ key: 'totalRevenue', direction: 'desc' });
 
   // Search & Filter state
   const [searchInput, setSearchInput] = useState('');
@@ -105,11 +129,12 @@ export default function ProductCatalog() {
     setError(null);
 
     try {
-      const [productsRes, topRes, catRes, unsoldRes] = await Promise.allSettled([
+      const [productsRes, topRes, catRes, unsoldRes, vendorsRes] = await Promise.allSettled([
         productsService.getProducts({ page: currentPage, limit: 10, search: debouncedSearch }),
         productsService.getTopSelling(10),
         productsService.getCategories(),
         productsService.getUnsold(),
+        productsService.getVendorPerformance(),
       ]);
 
       let hasError = false;
@@ -157,6 +182,14 @@ export default function ProductCatalog() {
         errorMsg = errorMsg || getErrorMessage(unsoldRes.reason);
       }
 
+      // 5. Vendor Performance
+      if (vendorsRes.status === 'fulfilled' && vendorsRes.value?.data) {
+        setVendors(vendorsRes.value.data);
+      } else {
+        hasError = true;
+        errorMsg = errorMsg || getErrorMessage(vendorsRes.reason);
+      }
+
       // Jika remote backend Prisma database belum migrasi, aktifkan fallback data
       if (hasError) {
         setError(errorMsg);
@@ -166,6 +199,7 @@ export default function ProductCatalog() {
         setTopSelling(FALLBACK_PRODUCTS_DATA.topSelling);
         setCategories(FALLBACK_PRODUCTS_DATA.categories);
         setUnsold(FALLBACK_PRODUCTS_DATA.unsold);
+        setVendors(FALLBACK_PRODUCTS_DATA.vendors);
       } else {
         setIsUsingFallback(false);
       }
@@ -178,6 +212,7 @@ export default function ProductCatalog() {
       setTopSelling(FALLBACK_PRODUCTS_DATA.topSelling);
       setCategories(FALLBACK_PRODUCTS_DATA.categories);
       setUnsold(FALLBACK_PRODUCTS_DATA.unsold);
+      setVendors(FALLBACK_PRODUCTS_DATA.vendors);
     } finally {
       setLoading(false);
     }
@@ -195,6 +230,13 @@ export default function ProductCatalog() {
     fetchProductsPage(newPage, debouncedSearch);
   };
 
+  // Top 5 Product Line berdasarkan jumlah order/unit terjual
+  const topCategoriesByOrder = useMemo(() => {
+    return [...categories]
+      .sort((a, b) => (b.totalSold ?? 0) - (a.totalSold ?? 0))
+      .slice(0, 5);
+  }, [categories]);
+
   // Hitung total potensi kapital dead stock
   const deadStockCapital = useMemo(() => {
     return unsold.reduce((acc, item) => {
@@ -203,6 +245,27 @@ export default function ProductCatalog() {
       return acc + stock * price;
     }, 0);
   }, [unsold]);
+
+  const sortedVendors = useMemo(() => {
+    return [...vendors].sort((a, b) => {
+      const aValue = a[vendorSort.key];
+      const bValue = b[vendorSort.key];
+
+      // Total order yang belum disediakan API selalu ditempatkan di akhir.
+      if (aValue == null && bValue == null) return 0;
+      if (aValue == null) return 1;
+      if (bValue == null) return -1;
+
+      return vendorSort.direction === 'asc' ? aValue - bValue : bValue - aValue;
+    });
+  }, [vendors, vendorSort]);
+
+  const toggleVendorSort = (key) => {
+    setVendorSort((current) => ({
+      key,
+      direction: current.key === key && current.direction === 'desc' ? 'asc' : 'desc',
+    }));
+  };
 
   return (
     <div className="page-container">
@@ -309,18 +372,14 @@ export default function ProductCatalog() {
         </div>
       </div>
 
-      {/* ── Charts: Top 10 Selling & Category Performance ── */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-6">
-        {/* Top 10 Selling Products Horizontal Chart */}
+      {/* ── Chart: Top 10 Selling Products ─────────────── */}
+      <div className="mb-6">
         {loading ? (
-          <div className="xl:col-span-2">
-            <SkeletonChart height={320} />
-          </div>
+          <SkeletonChart height={320} />
         ) : (
           <ChartContainer
             title="Top 10 Best-Selling Products"
             subtitle="GET /api/products/top-selling?limit=10"
-            className="xl:col-span-2"
             height={320}
           >
             {topSelling && topSelling.length > 0 ? (
@@ -344,8 +403,8 @@ export default function ProductCatalog() {
                     tick={chartTheme.axis.tick}
                     axisLine={false}
                     tickLine={false}
-                    width={150}
-                    tickFormatter={(name) => truncate(name, 20)}
+                    width={180}
+                    tickFormatter={(name) => truncate(name, 24)}
                   />
                   <Tooltip
                     contentStyle={chartTheme.tooltip.contentStyle}
@@ -356,7 +415,7 @@ export default function ProductCatalog() {
                     labelFormatter={(label) => label}
                   />
                   <Bar dataKey="totalSold" name="Units Sold" radius={[0, 4, 4, 0]}>
-                    {topSelling.map((entry, index) => (
+                    {topSelling.slice(0, 10).map((entry, index) => (
                       <Cell
                         key={`cell-${index}`}
                         fill={
@@ -378,8 +437,11 @@ export default function ProductCatalog() {
             )}
           </ChartContainer>
         )}
+      </div>
 
-        {/* Product Category Performance */}
+      {/* ── Charts: Revenue per Product Line & Top 5 by Order ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+        {/* Product Category Performance by Revenue */}
         {loading ? (
           <SkeletonChart height={320} />
         ) : (
@@ -426,6 +488,113 @@ export default function ProductCatalog() {
             )}
           </ChartContainer>
         )}
+
+        {/* Top 5 Product Line by Order */}
+        {loading ? (
+          <SkeletonChart height={320} />
+        ) : (
+          <ChartContainer
+            title="Top 5 Product Lines by Order"
+            subtitle="GET /api/products/categories · Ranked by total units ordered"
+            height={320}
+          >
+            {topCategoriesByOrder.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={topCategoriesByOrder}
+                  layout="vertical"
+                  margin={{ top: 5, right: 30, left: 10, bottom: 5 }}
+                >
+                  <CartesianGrid horizontal={false} {...chartTheme.grid} />
+                  <XAxis
+                    type="number"
+                    tick={chartTheme.axis.tick}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => formatNumber(v)}
+                  />
+                  <YAxis
+                    dataKey="productLine"
+                    type="category"
+                    tick={chartTheme.axis.tick}
+                    axisLine={false}
+                    tickLine={false}
+                    width={125}
+                  />
+                  <Tooltip
+                    contentStyle={chartTheme.tooltip.contentStyle}
+                    formatter={(val, _name, props) => [
+                      `${formatNumber(val)} units (${formatCurrency(props?.payload?.totalRevenue, true)})`,
+                      'Orders / Units Sold',
+                    ]}
+                  />
+                  <Bar dataKey="totalSold" name="Orders / Units Sold" radius={[0, 4, 4, 0]} barSize={28}>
+                    {topCategoriesByOrder.map((entry, idx) => (
+                      <Cell
+                        key={`top-cat-cell-${idx}`}
+                        fill={LINE_COLORS[entry.productLine] || CHART_COLORS_ARRAY[idx % CHART_COLORS_ARRAY.length]}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <EmptyState title="Tidak Ada Data Top 5 Kategori" />
+            )}
+          </ChartContainer>
+        )}
+      </div>
+
+      {/* Vendor Performance Table */}
+      <div className="mb-6">
+        <Card
+          title={
+            <div className="flex items-center gap-2">
+              <Package size={17} className="text-cyan-400" />
+              <span>Vendor Performance (GET /api/performance/vendors)</span>
+            </div>
+          }
+          action={<span className="text-xs text-slate-400">{formatNumber(vendors.length)} vendor</span>}
+        >
+          {loading ? (
+            <SkeletonTable rows={5} cols={5} />
+          ) : vendors.length === 0 ? (
+            <EmptyState title="Tidak Ada Data Performa Vendor" />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Vendor</th>
+                    <VendorSortHeader columnKey="totalProducts" sort={vendorSort} onSort={toggleVendorSort}>Total Product</VendorSortHeader>
+                    <VendorSortHeader columnKey="totalOrders" sort={vendorSort} onSort={toggleVendorSort}>Total Order</VendorSortHeader>
+                    <VendorSortHeader columnKey="totalQuantitySold" sort={vendorSort} onSort={toggleVendorSort}>Total Quantity</VendorSortHeader>
+                    <VendorSortHeader columnKey="totalRevenue" sort={vendorSort} onSort={toggleVendorSort}>Total Price</VendorSortHeader>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedVendors.map((vendor) => (
+                    <tr key={vendor.vendor} className="hover:bg-slate-800/40 transition-colors">
+                      <td className="text-xs font-medium text-slate-200">{vendor.vendor}</td>
+                      <td className="text-left font-mono text-xs text-blue-300">
+                        {formatNumber(vendor.totalProducts)}
+                      </td>
+                      <td className="text-left font-mono text-xs text-violet-300">
+                        {vendor.totalOrders == null ? '—' : formatNumber(vendor.totalOrders)}
+                      </td>
+                      <td className="text-left font-mono text-xs text-emerald-300">
+                        {formatNumber(vendor.totalQuantitySold)}
+                      </td>
+                      <td className="text-left font-mono text-xs font-semibold text-amber-300">
+                        {formatCurrency(vendor.totalRevenue)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
       </div>
 
       {/* ── Dead Stock / Unsold Alert Warning Table ──── */}
@@ -492,13 +661,13 @@ export default function ProductCatalog() {
                             {line}
                           </span>
                         </td>
-                        <td className="text-right font-mono text-xs text-slate-200 font-medium">
+                        <td className="text-left font-mono text-xs text-slate-200 font-medium">
                           {formatNumber(stock)} units
                         </td>
-                        <td className="text-right font-mono text-xs text-slate-400">
+                        <td className="text-left font-mono text-xs text-slate-400">
                           {formatCurrency(price)}
                         </td>
-                        <td className="text-right font-mono text-xs text-rose-300 font-bold">
+                        <td className="text-left font-mono text-xs text-rose-300 font-bold">
                           {formatCurrency(locked)}
                         </td>
                         <td className="text-center">
@@ -618,7 +787,7 @@ export default function ProductCatalog() {
                             {line}
                           </span>
                         </td>
-                        <td className="text-right">
+                        <td className="text-left">
                           <span
                             className={`font-mono text-xs font-semibold ${
                               isLowStock ? 'text-rose-400' : 'text-slate-200'
@@ -628,13 +797,13 @@ export default function ProductCatalog() {
                             {formatNumber(stock)}
                           </span>
                         </td>
-                        <td className="text-right font-mono text-xs text-slate-400">
+                        <td className="text-left font-mono text-xs text-slate-400">
                           {formatCurrency(price)}
                         </td>
-                        <td className="text-right font-mono text-xs text-slate-200 font-medium">
+                        <td className="text-left font-mono text-xs text-slate-200 font-medium">
                           {formatCurrency(msrp)}
                         </td>
-                        <td className="text-right">
+                        <td className="text-center">
                           <span className="font-mono text-xs font-bold text-emerald-400">
                             {margin}%
                           </span>

@@ -6,6 +6,7 @@
  * - GET /api/products/top-selling?limit=10
  * - GET /api/products/categories
  * - GET /api/products/unsold
+ * - GET /api/performance/vendors
  */
 import apiClient from './apiClient';
 
@@ -67,12 +68,22 @@ export interface UnsoldProduct {
   lastOrderedDate?: string | null;
 }
 
+export interface VendorPerformance {
+  vendor: string;
+  totalProducts: number;
+  /** Jumlah order unik; hanya tersedia jika dikirim oleh API backend. */
+  totalOrders: number | null;
+  totalQuantitySold: number;
+  totalRevenue: number;
+}
+
 // ── Fallback Mock Data ──────────────────────────────────────────────
 export const FALLBACK_PRODUCTS_DATA: {
   products: ProductsPaginatedResult;
   topSelling: TopSellingProduct[];
   categories: ProductCategoryPerformance[];
   unsold: UnsoldProduct[];
+  vendors: VendorPerformance[];
 } = {
   products: {
     items: [
@@ -121,7 +132,82 @@ export const FALLBACK_PRODUCTS_DATA: {
     { productCode: 'S18_2957', productName: '1934 Ford V8 Coupe', productLine: 'Vintage Cars', quantityInStock: 5649, buyPrice: 34.35, MSRP: 62.46, lastOrderedDate: null },
     { productCode: 'S50_1514', productName: '1962 City of Detroit Streetcar', productLine: 'Trains', quantityInStock: 1645, buyPrice: 17.92, MSRP: 37.49, lastOrderedDate: null },
   ],
+  vendors: [
+    { vendor: 'Classic Metal Creations', totalProducts: 10, totalOrders: null, totalQuantitySold: 9678, totalRevenue: 934554.42 },
+    { vendor: 'Unimax Art Galleries', totalProducts: 8, totalOrders: null, totalQuantitySold: 8439, totalRevenue: 884167.33 },
+    { vendor: 'Gearbox Collectibles', totalProducts: 9, totalOrders: null, totalQuantitySold: 8352, totalRevenue: 828013.76 },
+    { vendor: 'Second Gear Diecast', totalProducts: 8, totalOrders: null, totalQuantitySold: 7845, totalRevenue: 803892.06 },
+    { vendor: 'Exoto Designs', totalProducts: 9, totalOrders: null, totalQuantitySold: 8604, totalRevenue: 793392.31 },
+  ],
 };
+
+// ── Response Normalizers ────────────────────────────────────────────
+
+function normalizeProduct(raw: Record<string, any>): Product {
+  return {
+    productCode: raw.productCode ?? raw.productcode ?? raw.code ?? '',
+    productName: raw.productName ?? raw.productname ?? raw.name ?? '',
+    productLine:
+      raw.productLine ??
+      raw.productline ??
+      raw.productline_id ??
+      raw.productlines?.productline ??
+      raw.line ??
+      '',
+    productScale: raw.productScale ?? raw.productscale,
+    productVendor: raw.productVendor ?? raw.productvendor,
+    productDescription: raw.productDescription ?? raw.productdescription,
+    quantityInStock: Number(raw.quantityInStock ?? raw.quantityinstock ?? raw.stock ?? 0),
+    buyPrice: Number(raw.buyPrice ?? raw.buyprice ?? raw.price ?? 0),
+    MSRP: Number(raw.MSRP ?? raw.msrp ?? 0),
+  };
+}
+
+function normalizeTopSelling(raw: Record<string, any>): TopSellingProduct {
+  return {
+    productCode: raw.productCode ?? raw.productcode ?? raw.code ?? '',
+    productName: raw.productName ?? raw.productname ?? raw.name ?? '',
+    productLine: raw.productLine ?? raw.productline ?? raw.line,
+    totalSold: Number(raw.totalSold ?? raw.totalQuantitySold ?? raw.quantitySold ?? raw.sold ?? 0),
+    totalRevenue: Number(raw.totalRevenue ?? raw.revenue ?? 0),
+  };
+}
+
+function normalizeCategory(raw: Record<string, any>): ProductCategoryPerformance {
+  return {
+    productLine: raw.productLine ?? raw.productline ?? raw.line ?? '',
+    totalProducts: raw.totalProducts !== undefined ? Number(raw.totalProducts) : undefined,
+    totalSold:
+      raw.totalSold !== undefined || raw.totalQuantitySold !== undefined
+        ? Number(raw.totalSold ?? raw.totalQuantitySold ?? 0)
+        : undefined,
+    totalRevenue: Number(raw.totalRevenue ?? raw.revenue ?? 0),
+  };
+}
+
+function normalizeUnsold(raw: Record<string, any>): UnsoldProduct {
+  return {
+    productCode: raw.productCode ?? raw.productcode ?? raw.code ?? '',
+    productName: raw.productName ?? raw.productname ?? raw.name ?? '',
+    productLine: raw.productLine ?? raw.productline ?? raw.line ?? '',
+    quantityInStock: Number(raw.quantityInStock ?? raw.quantityinstock ?? raw.stock ?? 0),
+    buyPrice: Number(raw.buyPrice ?? raw.buyprice ?? raw.price ?? 0),
+    MSRP: Number(raw.MSRP ?? raw.msrp ?? 0),
+    lastOrderedDate: raw.lastOrderedDate ?? null,
+  };
+}
+
+function normalizeVendorPerformance(raw: Record<string, any>): VendorPerformance {
+  const rawTotalOrders = raw.totalOrders ?? raw.orderCount ?? raw.totalOrderCount ?? raw.ordersCount;
+
+  return {
+    vendor: raw.vendor ?? raw.productVendor ?? raw.productvendor ?? 'Unknown vendor',
+    totalProducts: Number(raw.totalProducts ?? raw.productCount ?? 0),
+    totalOrders: rawTotalOrders == null ? null : Number(rawTotalOrders),
+    totalQuantitySold: Number(raw.totalQuantitySold ?? raw.totalSold ?? raw.quantitySold ?? 0),
+    totalRevenue: Number(raw.totalRevenue ?? raw.totalPrice ?? raw.revenue ?? 0),
+  };
+}
 
 // ── Service Definition ──────────────────────────────────────────────
 
@@ -139,9 +225,26 @@ export const productsService = {
     const limit = params?.limit ?? 20;
     const search = params?.search ?? '';
 
-    return apiClient.get('/products', {
+    const res = (await apiClient.get('/products', {
       params: { page, limit, search },
-    });
+    })) as unknown as ApiResponse<any>;
+
+    const rawData = res?.data;
+    const rawItems = Array.isArray(rawData)
+      ? rawData
+      : rawData?.items ?? rawData?.products ?? [];
+    const items = rawItems.map(normalizeProduct);
+    const pagination: PaginationMeta = rawData?.pagination ?? {
+      page,
+      limit,
+      total: items.length,
+      totalPages: Math.max(1, Math.ceil(items.length / limit)),
+    };
+
+    return {
+      ...res,
+      data: { items, pagination },
+    };
   },
 
   /**
@@ -149,9 +252,15 @@ export const productsService = {
    * Endpoint: GET /api/products/top-selling?limit=10
    */
   async getTopSelling(limit: number = 10): Promise<ApiResponse<TopSellingProduct[]>> {
-    return apiClient.get('/products/top-selling', {
+    const res = (await apiClient.get('/products/top-selling', {
       params: { limit },
-    });
+    })) as unknown as ApiResponse<any[]>;
+
+    const rawList = Array.isArray(res?.data) ? res.data : [];
+    return {
+      ...res,
+      data: rawList.map(normalizeTopSelling),
+    };
   },
 
   /**
@@ -159,7 +268,12 @@ export const productsService = {
    * Endpoint: GET /api/products/categories
    */
   async getCategories(): Promise<ApiResponse<ProductCategoryPerformance[]>> {
-    return apiClient.get('/products/categories');
+    const res = (await apiClient.get('/products/categories')) as unknown as ApiResponse<any[]>;
+    const rawList = Array.isArray(res?.data) ? res.data : [];
+    return {
+      ...res,
+      data: rawList.map(normalizeCategory),
+    };
   },
 
   /**
@@ -167,18 +281,34 @@ export const productsService = {
    * Endpoint: GET /api/products/unsold
    */
   async getUnsold(): Promise<ApiResponse<UnsoldProduct[]>> {
-    return apiClient.get('/products/unsold');
+    const res = (await apiClient.get('/products/unsold')) as unknown as ApiResponse<any[]>;
+    const rawList = Array.isArray(res?.data) ? res.data : [];
+    return {
+      ...res,
+      data: rawList.map(normalizeUnsold),
+    };
+  },
+
+  /** Mengambil ringkasan jumlah produk, kuantitas terjual, dan nilai penjualan per vendor. */
+  async getVendorPerformance(): Promise<ApiResponse<VendorPerformance[]>> {
+    const res = (await apiClient.get('/performance/vendors')) as unknown as ApiResponse<any[]>;
+    const rawList = Array.isArray(res?.data) ? res.data : [];
+    return {
+      ...res,
+      data: rawList.map(normalizeVendorPerformance),
+    };
   },
 
   /**
    * Fetch seluruh data katalog produk secara paralel dengan resilience
    */
   async getProductsOverview(params?: { page?: number; limit?: number; search?: string }) {
-    const [productsRes, topRes, catRes, unsoldRes] = await Promise.allSettled([
+    const [productsRes, topRes, catRes, unsoldRes, vendorsRes] = await Promise.allSettled([
       productsService.getProducts(params),
       productsService.getTopSelling(10),
       productsService.getCategories(),
       productsService.getUnsold(),
+      productsService.getVendorPerformance(),
     ]);
 
     return {
@@ -190,6 +320,8 @@ export const productsService = {
       categoriesError: catRes.status === 'rejected' ? catRes.reason : null,
       unsold: unsoldRes.status === 'fulfilled' ? unsoldRes.value.data : null,
       unsoldError: unsoldRes.status === 'rejected' ? unsoldRes.reason : null,
+      vendors: vendorsRes.status === 'fulfilled' ? vendorsRes.value.data : null,
+      vendorsError: vendorsRes.status === 'rejected' ? vendorsRes.reason : null,
     };
   },
 };

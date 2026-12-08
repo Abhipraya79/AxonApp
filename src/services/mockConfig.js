@@ -22,6 +22,7 @@ export const MOCK_DELAY_MS = 400;
 import { FALLBACK_ANALYTICS } from './analyticsService';
 import { FALLBACK_PRODUCTS_DATA } from './productsService';
 import { FALLBACK_FINANCE_DATA } from './financeService';
+import { FALLBACK_CUSTOMERS_DATA } from './customersService';
 
 /** Cocokkan url ke mock handler. Return null jika tidak ada match. */
 export function resolveMock(method, url, params) {
@@ -35,7 +36,7 @@ export function resolveMock(method, url, params) {
   if (method === 'get' && path === '/analytics/sales-trend') {
     const year = params?.year ? Number(params.year) : null;
     const data = year
-      ? FALLBACK_ANALYTICS.salesTrend.filter((d) => d.year === year || !d.year)
+      ? FALLBACK_ANALYTICS.salesTrend.filter((d) => d.period.startsWith(`${year}-`))
       : FALLBACK_ANALYTICS.salesTrend;
     return { success: true, data };
   }
@@ -83,6 +84,10 @@ export function resolveMock(method, url, params) {
     return { success: true, data: FALLBACK_PRODUCTS_DATA.unsold };
   }
 
+  if (method === 'get' && path === '/performance/vendors') {
+    return { success: true, data: FALLBACK_PRODUCTS_DATA.vendors };
+  }
+
   // ── Finance ────────────────────────────────────────────────────
   if (method === 'get' && path === '/finances/revenue-vs-cash') {
     return { success: true, data: FALLBACK_FINANCE_DATA.revenueVsCash };
@@ -106,6 +111,57 @@ export function resolveMock(method, url, params) {
           limit,
           total: filtered.length,
           totalPages: Math.ceil(filtered.length / limit),
+        },
+      },
+    };
+  }
+
+  // ── Customers & Orders ─────────────────────────────────────────
+  if (method === 'get' && path === '/customers') {
+    const page   = Number(params?.page  ?? 1);
+    const limit  = Number(params?.limit ?? 20);
+    const search = (params?.search ?? '').toLowerCase();
+    const filtered = search
+      ? FALLBACK_CUSTOMERS_DATA.filter(
+          (c) =>
+            c.customerName.toLowerCase().includes(search) ||
+            c.country.toLowerCase().includes(search) ||
+            c.city.toLowerCase().includes(search)
+        )
+      : FALLBACK_CUSTOMERS_DATA;
+    const start = (page - 1) * limit;
+    return {
+      success: true,
+      data: {
+        customers: filtered.slice(start, start + limit),
+        pagination: {
+          page,
+          limit,
+          total: filtered.length,
+          totalPages: Math.max(1, Math.ceil(filtered.length / limit)),
+        },
+      },
+    };
+  }
+
+  if (method === 'get' && path === '/orders') {
+    const orders = FALLBACK_CUSTOMERS_DATA.flatMap((c, custIdx) =>
+      Array.from({ length: c.totalOrders }, (_, idx) => ({
+        ordernumber: 10100 + custIdx * 50 + idx,
+        customername: c.customerName,
+        country: c.country,
+        status: 'Shipped',
+      }))
+    );
+    return {
+      success: true,
+      data: {
+        orders,
+        pagination: {
+          page: 1,
+          limit: orders.length || 10,
+          total: orders.length,
+          totalPages: 1,
         },
       },
     };
