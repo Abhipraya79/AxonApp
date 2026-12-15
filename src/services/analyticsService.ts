@@ -6,7 +6,7 @@
  * - GET /api/analytics/sales-trend
  * - GET /api/analytics/customer-distribution
  */
-import apiClient from './apiClient';
+import apiClient from "./apiClient";
 
 // ── Types & Interfaces ──────────────────────────────────────────────
 
@@ -28,11 +28,10 @@ export interface KpiData {
 }
 
 export interface SalesTrendItem {
-  month: string;
-  revenue: number;
-  orders: number;
-  profit?: number;
-  year?: number;
+  /** Format YYYY-MM, misalnya 2003-01. */
+  period: string;
+  totalOrders: number;
+  totalRevenue: number;
 }
 
 export interface CustomerDistributionItem {
@@ -55,27 +54,25 @@ export const FALLBACK_ANALYTICS = {
     customerGrowth: -2.1,
   } as KpiData,
   salesTrend: [
-    { month: 'Jan', revenue: 224000, orders: 38 },
-    { month: 'Feb', revenue: 189000, orders: 31 },
-    { month: 'Mar', revenue: 312000, orders: 54 },
-    { month: 'Apr', revenue: 278000, orders: 47 },
-    { month: 'May', revenue: 345000, orders: 62 },
-    { month: 'Jun', revenue: 398000, orders: 71 },
-    { month: 'Jul', revenue: 421000, orders: 78 },
-    { month: 'Aug', revenue: 367000, orders: 65 },
-    { month: 'Sep', revenue: 452000, orders: 83 },
-    { month: 'Oct', revenue: 489000, orders: 91 },
-    { month: 'Nov', revenue: 531000, orders: 97 },
-    { month: 'Dec', revenue: 612000, orders: 112 },
+    { period: "2003-01", totalOrders: 5, totalRevenue: 116692.77 },
+    { period: "2003-02", totalOrders: 3, totalRevenue: 128403.64 },
+    { period: "2003-03", totalOrders: 6, totalRevenue: 160517.14 },
+    { period: "2003-04", totalOrders: 7, totalRevenue: 185848.59 },
+    { period: "2004-01", totalOrders: 8, totalRevenue: 292385.21 },
+    { period: "2004-02", totalOrders: 11, totalRevenue: 289502.84 },
+    { period: "2004-03", totalOrders: 8, totalRevenue: 217691.26 },
+    { period: "2005-01", totalOrders: 12, totalRevenue: 307737.02 },
+    { period: "2005-02", totalOrders: 12, totalRevenue: 317192.17 },
+    { period: "2005-03", totalOrders: 13, totalRevenue: 359711.96 },
   ] as SalesTrendItem[],
   customerDistribution: [
-    { country: 'USA', customerCount: 36, percentage: 29.5 },
-    { country: 'Germany', customerCount: 13, percentage: 10.7 },
-    { country: 'France', customerCount: 12, percentage: 9.8 },
-    { country: 'Spain', customerCount: 9, percentage: 7.4 },
-    { country: 'Australia', customerCount: 8, percentage: 6.6 },
-    { country: 'UK', customerCount: 7, percentage: 5.7 },
-    { country: 'Other', customerCount: 37, percentage: 30.3 },
+    { country: "USA", customerCount: 36, percentage: 29.5 },
+    { country: "Germany", customerCount: 13, percentage: 10.7 },
+    { country: "France", customerCount: 12, percentage: 9.8 },
+    { country: "Spain", customerCount: 9, percentage: 7.4 },
+    { country: "Australia", customerCount: 8, percentage: 6.6 },
+    { country: "UK", customerCount: 7, percentage: 5.7 },
+    { country: "Other", customerCount: 37, percentage: 30.3 },
   ] as CustomerDistributionItem[],
 };
 
@@ -87,7 +84,7 @@ export const analyticsService = {
    * Endpoint: GET /api/analytics/kpi
    */
   async getKpi(): Promise<ApiResponse<KpiData>> {
-    return apiClient.get('/analytics/kpi');
+    return apiClient.get("/analytics/kpi");
   },
 
   /**
@@ -96,7 +93,7 @@ export const analyticsService = {
    * @param params Opsional filter seperti { year: 2004 }
    */
   async getSalesTrend(params?: { year?: number }): Promise<ApiResponse<SalesTrendItem[]>> {
-    return apiClient.get('/analytics/sales-trend', { params });
+    return apiClient.get("/analytics/sales-trend", { params });
   },
 
   /**
@@ -104,7 +101,7 @@ export const analyticsService = {
    * Endpoint: GET /api/analytics/customer-distribution
    */
   async getCustomerDistribution(): Promise<ApiResponse<CustomerDistributionItem[]>> {
-    return apiClient.get('/analytics/customer-distribution');
+    return apiClient.get("/analytics/customer-distribution");
   },
 
   /**
@@ -112,19 +109,15 @@ export const analyticsService = {
    * Jika satu chart error, chart lain tetap bisa tampil.
    */
   async getDashboardOverview() {
-    const [kpiRes, trendRes, distRes] = await Promise.allSettled([
-      analyticsService.getKpi(),
-      analyticsService.getSalesTrend(),
-      analyticsService.getCustomerDistribution(),
-    ]);
+    const [kpiRes, trendRes, distRes] = await Promise.allSettled([analyticsService.getKpi(), analyticsService.getSalesTrend(), analyticsService.getCustomerDistribution()]);
 
     return {
-      kpi: kpiRes.status === 'fulfilled' ? kpiRes.value.data : null,
-      kpiError: kpiRes.status === 'rejected' ? kpiRes.reason : null,
-      salesTrend: trendRes.status === 'fulfilled' ? trendRes.value.data : null,
-      salesTrendError: trendRes.status === 'rejected' ? trendRes.reason : null,
-      customerDistribution: distRes.status === 'fulfilled' ? distRes.value.data : null,
-      distError: distRes.status === 'rejected' ? distRes.reason : null,
+      kpi: kpiRes.status === "fulfilled" ? kpiRes.value.data : null,
+      kpiError: kpiRes.status === "rejected" ? kpiRes.reason : null,
+      salesTrend: trendRes.status === "fulfilled" ? trendRes.value.data : null,
+      salesTrendError: trendRes.status === "rejected" ? trendRes.reason : null,
+      customerDistribution: distRes.status === "fulfilled" ? distRes.value.data : null,
+      distError: distRes.status === "rejected" ? distRes.reason : null,
     };
   },
 };

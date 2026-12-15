@@ -1,85 +1,139 @@
-import { TrendingUp, Download, Filter } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RefreshCw } from 'lucide-react';
 import { Card } from '@/components/Card';
-import { formatCurrency, formatDate } from '@/utils/formatters';
+import { SkeletonTable } from '@/components/Skeleton';
+import ErrorAlert from '@/components/ErrorAlert';
+import EmptyState from '@/components/EmptyState';
+import { formatCurrency, formatDate, formatNumber } from '@/utils/formatters';
+import { getErrorMessage, ordersService } from '@/services';
 
-const mockOrders = [
-  { orderNumber: 10100, customer: 'Online Diecast Creations Co.', orderDate: '2003-01-06', status: 'Shipped',    total: 10223.83 },
-  { orderNumber: 10101, customer: 'Blauer See Auto, Co.',          orderDate: '2003-01-09', status: 'Shipped',    total: 10549.01 },
-  { orderNumber: 10102, customer: 'Vitachrome Inc.',               orderDate: '2003-01-10', status: 'Shipped',    total:  5494.78 },
-  { orderNumber: 10103, customer: 'Baane Mini Imports',            orderDate: '2003-01-29', status: 'Shipped',    total: 50218.95 },
-  { orderNumber: 10104, customer: 'Euro+ Shopping Channel',        orderDate: '2003-01-31', status: 'Shipped',    total: 40206.20 },
-  { orderNumber: 10105, customer: 'Royale Belge',                  orderDate: '2003-02-11', status: 'Shipped',    total: 51001.34 },
-  { orderNumber: 10106, customer: 'Saveley & Henriot, Co.',        orderDate: '2003-02-17', status: 'Shipped',    total: 84926.41 },
-  { orderNumber: 10107, customer: 'Dragon Souveniers, Ltd.',       orderDate: '2003-02-24', status: 'Shipped',    total: 44380.15 },
-  { orderNumber: 10108, customer: 'Marseille Mini Autos',          orderDate: '2003-03-03', status: 'On Hold',    total: 43369.30 },
-  { orderNumber: 10109, customer: 'Auto-Moto Classics Inc.',       orderDate: '2003-03-10', status: 'Cancelled',  total: 28372.40 },
-];
+const STATUS_OPTIONS = ['ALL', 'Shipped', 'In Process', 'On Hold', 'Cancelled', 'Resolved', 'Disputed'];
+const statusColors = { Shipped: 'badge-emerald', 'On Hold': 'badge-amber', Cancelled: 'badge-rose', Resolved: 'badge-blue', Disputed: 'badge-rose', 'In Process': 'badge-blue' };
 
-const statusColors = {
-  'Shipped':    'badge-emerald',
-  'On Hold':    'badge-amber',
-  'Cancelled':  'badge-rose',
-  'Resolved':   'badge-blue',
-  'Disputed':   'badge-rose',
-  'In Process': 'badge-blue',
-};
+function daysBetween(orderDate, shippedDate) {
+  if (!orderDate || !shippedDate) return null;
+  const start = new Date(orderDate);
+  const end = new Date(shippedDate);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+  return Math.round((Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) - Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())) / 86400000);
+}
+
+function SortHeader({ field, label, sortBy, sortDir, onSort }) {
+  const active = sortBy === field;
+  const Icon = active && sortDir === 'asc' ? ChevronUp : ChevronDown;
+  return (
+    <th className="text-right">
+      <button type="button" onClick={() => onSort(field)} className={`inline-flex items-center gap-1 ml-auto uppercase tracking-wider transition-colors cursor-pointer ${active ? 'text-blue-300' : 'hover:text-white'}`}>
+        {label}<Icon size={13} aria-hidden="true" className={active ? '' : 'opacity-45'} />
+      </button>
+    </th>
+  );
+}
 
 export default function SalesReport() {
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('orderDate');
+  const [sortDir, setSortDir] = useState('desc');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  const loadOrders = useCallback(async (isRefresh = false, status = statusFilter) => {
+    if (isRefresh) setLoading(true);
+    setError(null);
+    try {
+      const response = await ordersService.getAllOrders(status);
+      setOrders(response.data ?? []);
+    } catch (err) {
+      setError(getErrorMessage(err));
+      setOrders([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter]);
+
+  useEffect(() => {
+    setLoading(true);
+    setCurrentPage(1);
+    loadOrders(false, statusFilter);
+  }, [statusFilter, loadOrders]);
+
+  const ordersWithDays = useMemo(() => orders.map((order) => ({ ...order, totalDays: daysBetween(order.orderDate, order.shippedDate) })), [orders]);
+  const sortedOrders = useMemo(() => [...ordersWithDays].sort((a, b) => {
+    const aValue = sortBy === 'totalDays' ? a.totalDays : (a[sortBy] ? new Date(a[sortBy]).getTime() : null);
+    const bValue = sortBy === 'totalDays' ? b.totalDays : (b[sortBy] ? new Date(b[sortBy]).getTime() : null);
+    if (aValue == null && bValue == null) return 0;
+    if (aValue == null) return 1;
+    if (bValue == null) return -1;
+    return sortDir === 'asc' ? aValue - bValue : bValue - aValue;
+  }), [ordersWithDays, sortBy, sortDir]);
+  const totalPages = Math.max(1, Math.ceil(sortedOrders.length / pageSize));
+  const visibleOrders = sortedOrders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const handleSort = (field) => {
+    setSortDir((direction) => (sortBy === field && direction === 'desc' ? 'asc' : 'desc'));
+    setSortBy(field);
+    setCurrentPage(1);
+  };
+
   return (
     <div className="page-container">
-      {/* Header actions */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
         <div>
-          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-            Showing <span className="text-white font-medium">326</span> total orders · FY 2003–2005
-          </p>
+          <h1 className="text-xl font-bold text-white tracking-tight">Sales Report</h1>
+          <p className="text-xs text-slate-400 mt-1">GET /api/orders · Order, shipping, and sales value report</p>
         </div>
-        <div className="flex gap-2">
-          <button className="btn-ghost">
-            <Filter size={14} /> Filter
-          </button>
-          <button className="btn-primary">
-            <Download size={14} /> Export CSV
-          </button>
-        </div>
+        <button type="button" onClick={() => loadOrders(true)} disabled={loading} className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-750 text-slate-200 text-xs font-medium disabled:opacity-60 cursor-pointer">
+          <RefreshCw size={13} className={loading ? 'animate-spin text-blue-400' : 'text-slate-400'} /> Refresh Data
+        </button>
       </div>
 
-      {/* Orders Table */}
-      <Card title="All Orders">
-        <div className="overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Order #</th>
-                <th>Customer</th>
-                <th>Order Date</th>
-                <th>Status</th>
-                <th className="text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {mockOrders.map((order) => (
-                <tr key={order.orderNumber}>
-                  <td>
-                    <span className="font-mono text-xs" style={{ color: 'var(--accent-blue)' }}>
-                      #{order.orderNumber}
-                    </span>
-                  </td>
-                  <td style={{ color: 'var(--text-primary)' }}>{order.customer}</td>
-                  <td className="font-mono text-xs">{formatDate(order.orderDate, 'short')}</td>
-                  <td>
-                    <span className={statusColors[order.status] || 'badge-blue'}>
-                      {order.status}
-                    </span>
-                  </td>
-                  <td className="text-right font-mono text-xs" style={{ color: 'var(--accent-emerald)' }}>
-                    {formatCurrency(order.total)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {error && <ErrorAlert title="Pemberitahuan Sinkronisasi Order" message={error} onRetry={() => loadOrders(true)} onDismiss={() => setError(null)} className="mb-6" />}
+
+      <Card title="Order Report (GET /api/orders)">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <p className="text-xs text-slate-400">Menampilkan {formatNumber(visibleOrders.length)} dari {formatNumber(sortedOrders.length)} order</p>
+          <div className="flex items-center gap-2">
+            <label htmlFor="select-order-status" className="text-xs text-slate-400">Status:</label>
+            <select id="select-order-status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-700 bg-slate-900/80 text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer">
+              {STATUS_OPTIONS.map((status) => <option key={status} value={status}>{status === 'ALL' ? 'Semua Status' : status}</option>)}
+            </select>
+          </div>
         </div>
+
+        {loading ? <SkeletonTable rows={10} cols={9} /> : visibleOrders.length === 0 ? (
+          <EmptyState title="Tidak Ada Order Ditemukan" description="Tidak ada order dengan status yang dipilih." actionLabel="Muat Ulang" onAction={() => loadOrders(true)} />
+        ) : <>
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead><tr>
+                <th>Order #</th><th>Customer Name</th>
+                <SortHeader field="orderDate" label="Order Date" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                <SortHeader field="requiredDate" label="Required Date" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                <SortHeader field="shippedDate" label="Shipping Date" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                <SortHeader field="totalDays" label="Total Days" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                <th className="text-right">Total Items</th><th className="text-right">Total Amount</th><th className="text-center">Status</th>
+              </tr></thead>
+              <tbody>{visibleOrders.map((order) => <tr key={order.orderNumber} className="hover:bg-slate-800/40 transition-colors">
+                <td className="font-mono text-xs font-semibold text-blue-400">#{order.orderNumber}</td>
+                <td className="text-xs font-medium text-slate-200">{order.customerName}</td>
+                <td className="text-right font-mono text-xs text-slate-300">{formatDate(order.orderDate, 'short')}</td>
+                <td className="text-right font-mono text-xs text-slate-300">{formatDate(order.requiredDate, 'short')}</td>
+                <td className="text-right font-mono text-xs text-slate-300">{formatDate(order.shippedDate, 'short')}</td>
+                <td className="text-right font-mono text-xs font-semibold text-violet-300">{order.totalDays == null ? '—' : `${formatNumber(order.totalDays)} days`}</td>
+                <td className="text-right font-mono text-xs text-emerald-300">{formatNumber(order.totalItems)}</td>
+                <td className="text-right font-mono text-xs font-semibold text-amber-300">{formatCurrency(order.totalAmount)}</td>
+                <td className="text-center"><span className={statusColors[order.status] || 'badge-blue'}>{order.status}</span></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 mt-2 border-t border-slate-800/80 text-xs">
+            <div className="flex items-center gap-2 text-slate-400"><span>Baris per halaman:</span><select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setCurrentPage(1); }} className="px-2 py-1 rounded-md border border-slate-700 bg-slate-900/80 text-slate-200 cursor-pointer"><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></div>
+            <div className="flex items-center gap-2"><button type="button" onClick={() => setCurrentPage((page) => Math.max(1, page - 1))} disabled={currentPage === 1} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-300 disabled:opacity-40 cursor-pointer"><ChevronLeft size={13} /> Prev</button><span className="text-slate-400">Halaman <span className="font-mono text-slate-200">{currentPage}</span> / {totalPages}</span><button type="button" onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))} disabled={currentPage === totalPages} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-300 disabled:opacity-40 cursor-pointer">Next <ChevronRight size={13} /></button></div>
+          </div>
+        </>}
       </Card>
     </div>
   );
